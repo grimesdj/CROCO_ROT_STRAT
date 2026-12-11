@@ -7,8 +7,8 @@ function result = build_rs_croco_case(cfg)
 %
 % INPUT FILES (default names are relative to the MATLAB working directory)
 %   ISTE_grd5_5km.nc  - uploaded ROMS grid
-%   cppdefs.h        - uploaded CROCO RIP/NBQ configuration
-%   cppdefs_dev.h    - developer definitions (copied unchanged)
+%   cppdefs.h         - uploaded CROCO RIP/NBQ configuration
+%   cppdefs_dev.h     - developer definitions (copied unchanged)
 %
 % OUTPUTS
 %   RS_CROCO/croco_grd_RS.nc
@@ -86,12 +86,16 @@ else
     flatLengthDetected = xsrc(flatIdx)-xsrc(1);
 end
 
-% Requested new offshore pad: two wavelengths at peak period and target depth.
+% Offshore pad set to two wavelengths at peak period and target depth.
 if isempty(cfg.offshorePadLength)
     lambdaPeak = linear_wavelength(cfg.Tp,cfg.offshoreDepth,cfg.gravity);
     flatLength = cfg.offshorePadWavelengths*lambdaPeak;
+    % make flat portion >= 2 wavelength
+    requiredPadLength = cfg.offshorePadWavelengths * lambdaPeak;
+    % Keep offshore dx EXACTLY equal to dxShelf.
+    nPad = ceil(requiredPadLength/cfg.dxShelf);
+    flatLength = nPad * cfg.dxShelf;
 else
-    lambdaPeak = linear_wavelength(cfg.Tp,cfg.offshoreDepth,cfg.gravity);
     flatLength = cfg.offshorePadLength;
 end
 
@@ -105,11 +109,26 @@ xCut = xsrc(ix) + (cfg.offshoreDepth-hsrc(ix))* ...
 xShore = xsrc(end);
 xOffshore = xCut-flatLength;
 
-% Construct new stretched x coordinates from shore to offshore.
-xNew = make_stretched_x(xOffshore,xShore,cfg);
-% Include the 17 m isobath as an exact grid point so the pad joins the
-% retained bathymetric profile without an ambiguous nearest-cell cutoff.
-xNew = unique(sort([xNew(:); xCut])).';
+% $$$ % Construct new stretched x coordinates from shore to offshore.
+% $$$ xNew = make_stretched_x(xOffshore,xShore,cfg);
+% $$$ % Include the 17 m isobath as an exact grid point so the pad joins the
+% $$$ % retained bathymetric profile without an ambiguous nearest-cell cutoff.
+% $$$ xNew = unique(sort([xNew(:); xCut])).';
+
+xNew = make_rs_xgrid(xOffshore,xCut,xShore,cfg);
+
+% Verify cross-shore spacing.
+dx = diff(xNew);
+
+fprintf('\nCross-shore grid verification:\n');
+fprintf('  Number of rho points: %d\n',numel(xNew));
+fprintf('  Minimum dx: %.4f m\n',min(dx));
+fprintf('  Maximum dx: %.4f m\n',max(dx));
+fprintf('  Offshore pad length: %.3f m\n',xCut-xOffshore);
+
+if any(dx < 0.95*min(cfg.dxSurf,cfg.dxShelf))
+    error('Unexpectedly small grid interval detected.');
+end
 
 % Retain original bathymetry shoreward of the 17 m crossing; flatten offshore.
 hNew = interp1(xsrc,hsrc,xNew,'pchip');
@@ -187,7 +206,7 @@ if isfile(cfg.cppdefsDevSource)
 end
 
 plotFile = fullfile(cfg.outputDir,cfg.plotFile);
-make_grid_plot(plotFile,xNew,hNew,dx,yNew,cfg,xCut,flatLength,lambdaPeak);
+make_grid_plot(plotFile,xNew,hNew,dx,yNew,cfg,xCut,flatLength);
 
 meta = struct();
 meta.sourceGrid = cfg.sourceGrid;
@@ -356,32 +375,120 @@ k = 0.5*(klo+khi);
 lambda = 2*pi/k;
 end
 
-function x = make_stretched_x(xOffshore,xShore,cfg)
-% Backward marching anchors 1.25 m spacing at the shoreline and surf zone.
-xx = xShore;
-maxIter = 2e6;
-while xx(end) > xOffshore+1e-10
-    xnow = xx(end);
-    if xnow >= cfg.surfzoneOffshoreX
-        dxnow = cfg.dxSurf;
-    elseif xnow <= cfg.rampOffshoreX
-        dxnow = cfg.dxShelf;
-    else
-        s = (xnow-cfg.rampOffshoreX)/(cfg.surfzoneOffshoreX-cfg.rampOffshoreX);
-        s = min(1,max(0,s));
-        smooth = s*s*(3-2*s);
-        dxnow = cfg.dxShelf-(cfg.dxShelf-cfg.dxSurf)*smooth;
-    end
-    xnext = max(xOffshore,xnow-dxnow);
-    if xnext >= xnow, error('Grid generation stalled; check dx controls.'); end
-    xx(end+1) = xnext; %#ok<AGROW>
-    if numel(xx)>maxIter, error('Too many points; check grid settings.'); end
+
+function x = make_rs_xgrid(xOffshore,xCut,xShore,cfg)
+%MAKE_RS_XGRID Construct smoothly graded cross-shore grid.
+%
+% Segments:
+% 1. Offshore pad: constant spacing near dxShelf.
+% 2. Offshore shelf: constant spacing near dxShelf.
+% 3. Smooth transition from dxShelf to dxSurf.
+% 4. Surf zone: constant spacing near dxSurf.
+%
+% All segment endpoints are exact. No shortened endpoint cells.
+xRamp = cfg.rampOffshoreX;
+xSurf = cfg.surfzoneOffshoreX;
+
+% Check segment ordering.
+if ~(xOffshore < xCut && xCut < xRamp && ...
+        xRamp < xSurf && xSurf < xShore)
+    error('Invalid cross-shore segment ordering.');
 end
-x = fliplr(xx);
-x(1) = xOffshore;
-x(end) = xShore;
-if any(diff(x)<=0), error('Generated cross-shore coordinates are not increasing.'); end
+
+% ---------------------------------------------------------
+% 1. Offshore pad: exactly two peak wavelengths.
+% ---------------------------------------------------------
+xPad = uniform_segment(xOffshore,xCut,cfg.dxShelf);
+
+% ---------------------------------------------------------
+% 2. Shelf: 17 m cutoff to start of spacing ramp.
+% ---------------------------------------------------------
+xShelf = uniform_segment(xCut,xRamp,cfg.dxShelf);
+
+% ---------------------------------------------------------
+% 3. Smooth spacing transition.
+% Cubic smoothstep: dxShelf -> dxSurf.
+% ---------------------------------------------------------
+xTransition = graded_segment(xRamp,xSurf, ...
+    cfg.dxShelf,cfg.dxSurf);
+
+% ---------------------------------------------------------
+% 4. Surf zone.
+% ---------------------------------------------------------
+xSurfZone = uniform_segment(xSurf,xShore,cfg.dxSurf);
+
+% Combine segments without duplicating endpoints.
+x = [xPad, ...
+     xShelf(2:end), ...
+     xTransition(2:end), ...
+     xSurfZone(2:end)];
+
+% Numerical and monotonicity checks.
+if any(diff(x) <= 0)
+    error('Cross-shore grid is not strictly increasing.');
 end
+
+end
+
+
+function x = uniform_segment(x0,x1,targetDx)
+% Uniform grid with exact endpoints and approximately targetDx spacing.
+n = max(1,round((x1-x0)/targetDx));
+x = linspace(x0,x1,n+1);
+end
+
+
+function x = graded_segment(x0,x1,dx0,dx1)
+% Smoothly transition grid spacing from dx0 to dx1.
+%
+% The interval widths are evaluated at segment midpoints and
+% normalized to make the segment endpoints exact.
+L = x1-x0;
+meanDx = 0.5*(dx0+dx1);
+n = max(2,round(L/meanDx));
+s = ((1:n)-0.5)/n;
+
+% Cubic smoothstep.
+smooth = s.^2 .* (3-2*s);
+
+% Desired local spacing.
+d = dx0-(dx0-dx1).*smooth;
+
+% Normalize to enforce exact segment length.
+d = d * (L/sum(d));
+x = [x0, x0+cumsum(d)];
+
+% Remove accumulated floating-point endpoint error.
+x(end) = x1;
+
+end
+
+% $$$ function x = make_stretched_x(xOffshore,xShore,cfg)
+% $$$ % Backward marching anchors 1.25 m spacing at the shoreline and surf zone.
+% $$$ xx = xShore;
+% $$$ maxIter = 2e6;
+% $$$ while xx(end) > xOffshore+1e-10
+% $$$     xnow = xx(end);
+% $$$     if xnow >= cfg.surfzoneOffshoreX
+% $$$         dxnow = cfg.dxSurf;
+% $$$     elseif xnow <= cfg.rampOffshoreX
+% $$$         dxnow = cfg.dxShelf;
+% $$$     else
+% $$$         s = (xnow-cfg.rampOffshoreX)/(cfg.surfzoneOffshoreX-cfg.rampOffshoreX);
+% $$$         s = min(1,max(0,s));
+% $$$         smooth = s*s*(3-2*s);
+% $$$         dxnow = cfg.dxShelf-(cfg.dxShelf-cfg.dxSurf)*smooth;
+% $$$     end
+% $$$     xnext = max(xOffshore,xnow-dxnow);
+% $$$     if xnext >= xnow, error('Grid generation stalled; check dx controls.'); end
+% $$$     xx(end+1) = xnext; %#ok<AGROW>
+% $$$     if numel(xx)>maxIter, error('Too many points; check grid settings.'); end
+% $$$ end
+% $$$ x = fliplr(xx);
+% $$$ x(1) = xOffshore;
+% $$$ x(end) = xShore;
+% $$$ if any(diff(x)<=0), error('Generated cross-shore coordinates are not increasing.'); end
+% $$$ end
 
 function write_croco_grid(file,xr,yr,h,mask,xu,yu,xv,yv,xp,yp,pm,pn,dndx,dmde,angle,f, ...
                           lonr,latr,lonu,latu,lonv,latv,lonp,latp,Ly,Lx)
@@ -510,7 +617,7 @@ fprintf(fid,'                   stations.in\n                   stations.nc\n');
 fprintf(fid,'station_fields: Grdvar Temp Salt Rho Vel\n                  T     T    F    T   T\n');
 end
 
-function make_grid_plot(file,x,h,dx,y,cfg,xCut,flatLengthUsed,lambdaPeak)
+function make_grid_plot(file,x,h,dx,y,cfg,xCut,flatLengthUsed)
 fig=figure('Visible','off','Color','w','Position',[100 100 1000 700]);
 subplot(2,1,1);
 plot(x,-h,'k-','LineWidth',1.4); hold on;
@@ -521,11 +628,24 @@ grid on;
 xlabel('Cross-shore $x$','interpreter','latex'); ylabel('Bed elevation $z_b=-h$ (m)','interpreter','latex');
 title(sprintf('RS CROCO bathymetry: pad %.1f m = %.1f wavelengths at %.1f m',flatLengthUsed,cfg.offshorePadWavelengths,cfg.offshoreDepth));
 subplot(2,1,2);
-plot(0.5*(x(1:end-1)+x(2:end)),dx,'b-','LineWidth',1.2); hold on;
-yline(cfg.dxSurf,'k:'); yline(cfg.dxShelf,'k--');
+xmid = 0.5*(x(1:end-1)+x(2:end));
+plot(xmid,diff(x),'b-','LineWidth',1.2);
+hold on;
+xline(xCut,'r--','17 m cutoff');
+xline(cfg.rampOffshoreX,'k--','Ramp start');
+xline(cfg.surfzoneOffshoreX,'b--','Surf-zone edge');
+yline(cfg.dxShelf,'k:');
+yline(cfg.dxSurf,'k:');
 grid on;
-xlabel('Cross-shore x (m)'); ylabel('Local dx (m)');
-title(sprintf('Alongshore Ly=%.0f m, dy=%.1f m, eta_rho=%d',cfg.Ly,cfg.dy,numel(y)));
+xlabel('Cross-shore $x$ (m)','interpreter','latex');
+ylabel('Local $\Delta x$ (m)','interpreter','latex');
+
+title(sprintf('Alongshore Ly=%.0f m, dy=%.2f m', cfg.Ly,cfg.dy));
+% $$$ plot(0.5*(x(1:end-1)+x(2:end)),dx,'b-','LineWidth',1.2); hold on;
+% $$$ yline(cfg.dxSurf,'k:'); yline(cfg.dxShelf,'k--');
+% $$$ grid on;
+% $$$ xlabel('Cross-shore x (m)'); ylabel('Local dx (m)');
+% $$$ title(sprintf('Alongshore Ly=%.0f m, dy=%.1f m, eta_rho=%d',cfg.Ly,cfg.dy,numel(y)));
 exportgraphics(fig,file,'Resolution',150); close(fig);
 end
 

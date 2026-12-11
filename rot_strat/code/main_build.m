@@ -8,8 +8,8 @@ cfg.sourceGrid = '~/backwash_ISTE/ISTE_grd5_5km.nc';
 cfg.outputDir  = '/Users/derekgrimes/OneDriveUNCW/SED/RS_CROCO';
 
 % Based on Treillou's CROCO input files from IB09:
-cfg.cppdefsSource    = '~/git/croco/rot_start/RS_CROCO/cppdefs.h';
-cfg.cppdefsDevSource = '~/git/croco/rot_start/RS_CROCO/cppdefs_dev.h';
+cfg.cppdefsSource    = '~/git/croco/rot_strat/RS_CROCO/cppdefs.h';
+cfg.cppdefsDevSource = '~/git/croco/rot_strat/RS_CROCO/cppdefs_dev.h';
 
 % Geometry:
 cfg.Ly = 1000;                    % periodic physical alongshore length [m]
