@@ -76,6 +76,10 @@
       integer iper
       real xper,yper,xx,yy,xs,db,eps
 #endif
+# if defined ROT_STRAT
+      integer cff_dTdz
+# endif
+
 #ifdef KH_INST
       real rho1_exp,rho2_exp,h1_exp, Lt
       real d(0:N)
@@ -673,7 +677,22 @@
             enddo
           enddo
         enddo
-
+#   elif defined ROT_STRAT
+        cff_dTdz = 0.25
+        do k=1,N
+          do j=jstrR,jendR
+            do i=istrR,iendR
+#    ifdef TEMPERATURE
+              t(i,j,k,1,itemp)=20.0 + cff1*z_r(i,j,k)
+              t(i,j,k,2,itemp)=t(i,j,k,1,itemp)
+#    endif /* TEMPERATURE */
+#    ifdef SALINITY
+              t(i,j,k,1,isalt)=32.0
+              t(i,j,k,2,isalt)=t(i,j,k,1,isalt)
+#    endif
+            enddo
+          enddo
+        enddo
 #   elif defined SWASH
         do k=1,N
           do j=JR_RANGE
