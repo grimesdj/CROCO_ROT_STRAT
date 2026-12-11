@@ -5,11 +5,11 @@ close all
 % -----------------------------------------
 cfg = struct();
 cfg.sourceGrid = '~/backwash_ISTE/ISTE_grd5_5km.nc';
-cfg.outputDir  = 'RS_CROCO';
+cfg.outputDir  = '/Users/derekgrimes/OneDriveUNCW/SED/RS_CROCO';
 
 % Based on Treillou's CROCO input files from IB09:
-cfg.cppdefsSource    = '~/git/crocoIB09/Input_files/Idealized/IB09_3D_TRC/cppdefs.h';
-cfg.cppdefsDevSource = '~/git/crocoIB09/Input_files/Idealized/IB09_3D_TRC/cppdefs_dev.h';
+cfg.cppdefsSource    = '~/git/croco/rot_start/RS_CROCO/cppdefs.h';
+cfg.cppdefsDevSource = '~/git/croco/rot_start/RS_CROCO/cppdefs_dev.h';
 
 % Geometry:
 cfg.Ly = 1000;                    % periodic physical alongshore length [m]

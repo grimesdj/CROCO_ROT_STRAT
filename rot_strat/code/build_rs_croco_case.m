@@ -158,6 +158,7 @@ lonV = xv/Re*180/pi;     latV = yv/Re*180/pi;
 lonPsi = xpsi/Re*180/pi; latPsi = ypsi/Re*180/pi;
 
 % Write grid file.
+if ~exist(cfg.outputDir,'dir'), eval(['!mkdir -p ',cfg.outputDir]), end
 gridFile = fullfile(cfg.outputDir,cfg.gridFile);
 if isfile(gridFile), delete(gridFile); end
 write_croco_grid(gridFile,xrho,yrho,hrho,maskRho, ...
